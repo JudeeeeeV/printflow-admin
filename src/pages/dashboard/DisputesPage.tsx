@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
 import { TableSkeleton } from '../../components/common/TableSkeleton';
@@ -64,11 +64,12 @@ export const DisputesPage = () => {
  const loaded = useRef(false);
  const refreshGeneration = useRef(0);
  const noticeOpen = useRef(false);
- noticeOpen.current = Boolean(notice);
+ useLayoutEffect(() => { noticeOpen.current = Boolean(notice); }, [notice]);
  const [loadedImage, setLoadedImage] = useState<string | null>(null);
  const receiptImageLoaded = imageKey !== null && loadedImage === imageKey;
  const currentImageKey = useRef(imageKey);
- currentImageKey.current = imageKey;
+ // Before paint, so a cached receipt image cannot finish loading against the old key.
+ useLayoutEffect(() => { currentImageKey.current = imageKey; }, [imageKey]);
 
  const fetchDisputes = useCallback(async () => {
   const generation = ++refreshGeneration.current;
@@ -89,7 +90,7 @@ export const DisputesPage = () => {
     setIsLoading(false);
    }
   }
- }, []);
+ }, [setNotice]);
 
  useEffect(() => {
  const timer = window.setTimeout(() => void fetchDisputes(), 0);
@@ -125,10 +126,13 @@ export const DisputesPage = () => {
  };
 
  const reviewOpen = Boolean(selectedDispute);
- useEffect(() => {
+ // Changed evidence always needs a new review, even if it later changes back.
+ const [reviewedEvidence, setReviewedEvidence] = useState(evidenceKey);
+ if (reviewedEvidence !== evidenceKey) {
+  setReviewedEvidence(evidenceKey);
   setConfirmedEvidence(null);
   setReviewReason('');
- }, [evidenceKey]);
+ }
 
  useEffect(() => {
  if (!reviewOpen) return;
