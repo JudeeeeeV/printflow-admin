@@ -61,6 +61,7 @@ function fixture() {
       });
     },
   };
+  react.useLayoutEffect = react.useEffect;
   const jsx = (type, props, key) => ({ type, props, key });
   const output = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/pages/dashboard/DisputesPage.tsx'), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023, jsx: ts.JsxEmit.ReactJSX },
