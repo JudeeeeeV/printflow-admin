@@ -12,6 +12,7 @@ interface PendingShop {
  id: string;
  name: string;
  updated_at: string;
+ submission_version: string;
  business_permit_url?: string | null;
  ai_suggestion?: 'ACCEPT' | 'DENY' | null;
  ai_reasoning?: string | null;
@@ -26,6 +27,9 @@ export const DashboardPage = () => {
  const [showRejectInput, setShowRejectInput] = useState(false);
  const [currentPage, setCurrentPage] = useState(1);
  const [notice, setNotice] = useState<{ title: string; message: string } | null>(null);
+ const [confirmation, setConfirmation] = useState('');
+ const reason = rejectReason.trim();
+ const reasonValid = reason.length > 0 && Array.from(reason).length <= 1000;
  const PAGE_SIZE = 10;
 
  const fetchShops = useCallback(async () => {
@@ -45,29 +49,47 @@ export const DashboardPage = () => {
 
  useDataEvents(['shops'], () => void fetchShops());
 
- const handleVerify = async (status: 'VERIFIED' | 'REJECTED') => {
- if (!selectedShop) return;
- if (status === 'REJECTED' && !rejectReason) {
- setShowRejectInput(true);
- return;
- }
-
- setIsVerifying(true);
- try {
- await axios.post(`${API_URL}/shops/${selectedShop.id}/verify`, { status, reason: rejectReason });
- invalidateAdminCache();
- 
- // Remove shop from list
- setShops(prev => prev.filter(s => s.id !== selectedShop.id));
+ const closeReview = () => {
  setSelectedShop(null);
  setRejectReason('');
  setShowRejectInput(false);
+ };
+
+ const handleVerify = async (status: 'VERIFIED' | 'REJECTED') => {
+ if (!selectedShop || isVerifying) return;
+ if (status === 'REJECTED' && !showRejectInput) {
+ setShowRejectInput(true);
+ return;
+ }
+ if (status === 'REJECTED' && !reasonValid) return;
+
+ setIsVerifying(true);
+ setConfirmation('');
+ try {
+ const { data } = await axios.post<{ email_queued: boolean }>(`${API_URL}/shops/${selectedShop.id}/verify`, {
+ status,
+ submissionVersion: selectedShop.submission_version,
+ ...(status === 'REJECTED' ? { reason } : {}),
+ });
+ invalidateAdminCache();
+ setShops(prev => prev.filter(shop => shop.id !== selectedShop.id));
+ closeReview();
+ if (data.email_queued) setConfirmation('Application rejected. Email queued.');
  } catch (err) {
- console.error('Failed to process verification request', err);
+ if (axios.isAxiosError(err) && err.response?.status === 409) {
+ invalidateAdminCache();
+ closeReview();
+ await fetchShops();
+ setNotice({
+ title: 'Application changed',
+ message: 'The shop submitted a replacement or another admin reviewed the application. Please review the latest queue.',
+ });
+ } else {
  setNotice({
  title: 'Verification failed',
  message: 'The verification request could not be processed. Please try again.',
  });
+ }
  } finally {
  setIsVerifying(false);
  }
@@ -80,6 +102,15 @@ export const DashboardPage = () => {
  {/* Main Queue List */}
  <div className="flex-1 p-8 overflow-y-auto">
  <div className="max-w-4xl">
+ <AlertModal
+ isOpen={Boolean(notice)}
+ title={notice?.title || ''}
+ message={notice?.message || ''}
+ onClose={() => setNotice(null)}
+ />
+ <div role="status" className={confirmation ? 'mb-5 border-l-4 border-green-600 bg-green-50 p-3 text-sm text-carbon-gray-100' : 'sr-only'}>
+ {confirmation}
+ </div>
  <h2 className="text-3xl font-black text-carbon-gray-100 mb-2">Verification Requests</h2>
  <p className="text-gray-500 font-medium mb-8">Review print shops waiting for business permit verification.</p>
 
@@ -101,7 +132,13 @@ export const DashboardPage = () => {
  animate={{ opacity: 1, y: 0 }}
  exit={{ opacity: 0, scale: 0.95 }}
  transition={{ delay: i * 0.05 }}
- onClick={() => setSelectedShop(shop)}
+ onClick={() => {
+ if (isVerifying) return;
+ setSelectedShop(shop);
+ setShowRejectInput(false);
+ setRejectReason('');
+ setConfirmation('');
+ }}
  className={`bg-white border p-6 cursor-pointer hover: transition-all flex items-center justify-between ${
  selectedShop?.id === shop.id ? 'border-black ring-1 ring-black' : 'border-[#e0e0e0] hover:border-[#8d8d8d]'
  }`}
@@ -125,12 +162,6 @@ export const DashboardPage = () => {
  </motion.div>
  ))}
  </AnimatePresence>
- <AlertModal
- isOpen={Boolean(notice)}
- title={notice?.title || ''}
- message={notice?.message || ''}
- onClose={() => setNotice(null)}
- />
  </div>
  {/* Pagination */}
  {Math.ceil(shops.length / PAGE_SIZE) > 1 && (
@@ -174,7 +205,7 @@ export const DashboardPage = () => {
  initial={{ opacity: 0 }}
  animate={{ opacity: 1 }}
  exit={{ opacity: 0 }}
- onClick={() => setSelectedShop(null)}
+ onClick={() => { if (!isVerifying) closeReview(); }}
  className="fixed inset-0 bg-carbon-blue-100/40 backdrop-blur-sm z-30"
  />
  <motion.div
@@ -189,7 +220,7 @@ export const DashboardPage = () => {
  <h3 className="text-2xl font-black text-carbon-gray-100">{selectedShop.name}</h3>
  <p className="text-sm text-gray-500 font-medium">Verification Review</p>
  </div>
- <button onClick={() => setSelectedShop(null)} className="p-2 text-gray-400 hover:bg-gray-100 transition-colors">
+ <button onClick={closeReview} disabled={isVerifying} className="p-2 text-gray-400 hover:bg-gray-100 transition-colors">
  <CloseOutline className="w-6 h-6" />
  </button>
  </div>
@@ -242,8 +273,14 @@ export const DashboardPage = () => {
  exit={{ opacity: 0, height: 0 }}
  className="overflow-hidden mb-4"
  >
- <label className="block text-sm font-bold text-gray-700 mb-1">Rejection Reason</label>
+ <label htmlFor="shop-rejection-reason" className="block text-sm font-bold text-gray-700 mb-1">Rejection Reason</label>
+ <p id="shop-rejection-help" className="mb-2 text-sm text-gray-600">
+ The shop will see this reason on its dashboard and in the email. Enter 1–1,000 characters.
+ </p>
  <textarea
+ id="shop-rejection-reason"
+ aria-describedby="shop-rejection-help"
+ disabled={isVerifying}
  value={rejectReason}
  onChange={(e) => setRejectReason(e.target.value)}
  className="w-full p-3 border border-[#8d8d8d] focus:outline-carbon-blue-60 focus:border-black text-sm"
@@ -256,7 +293,7 @@ export const DashboardPage = () => {
 
  <button
  onClick={() => handleVerify('REJECTED')}
- disabled={isVerifying}
+ disabled={isVerifying || (showRejectInput && !reasonValid)}
  className="w-full py-3 bg-white hover:bg-gray-100 text-carbon-gray-100 font-bold border-2 border-gray-300 hover:border-carbon-gray-100 transition-colors disabled:opacity-50 "
  >
  {showRejectInput ? 'Confirm Rejection' : 'Reject Shop'}
