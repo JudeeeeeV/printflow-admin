@@ -7,6 +7,8 @@ import { ADMIN_API_URL } from '../config/runtime';
 export const AdminLayout = () => {
  const location = useLocation();
  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+ const [signingOut, setSigningOut] = useState(false);
+ const [logoutError, setLogoutError] = useState('');
 
  useEffect(() => {
  axios.get(`${ADMIN_API_URL}/auth/session`)
@@ -21,7 +23,19 @@ export const AdminLayout = () => {
  }
 
  const handleLogout = async () => {
- await axios.post(`${ADMIN_API_URL}/auth/logout`).catch(() => undefined);
+ if (signingOut) return;
+ setSigningOut(true);
+ setLogoutError('');
+ try {
+ await axios.post(`${ADMIN_API_URL}/auth/logout`);
+ } catch (error) {
+ if (!axios.isAxiosError(error) || error.response?.status !== 401) {
+ setLogoutError('Sign-out could not be confirmed. Please try again.');
+ return;
+ }
+ } finally {
+ setSigningOut(false);
+ }
  setAuthenticated(false);
  window.location.href = '/login';
  };
@@ -75,12 +89,15 @@ export const AdminLayout = () => {
 
  <div className="p-4 border-t border-gray-800 shrink-0">
  <button
+ type="button"
  onClick={handleLogout}
+ disabled={signingOut}
  className="flex items-center w-full px-4 py-3 text-sm font-bold text-gray-400 hover:text-white transition-colors"
  >
  <Logout className="w-5 h-5 mr-3" />
- Sign Out
+ {signingOut ? 'Signing out…' : 'Sign Out'}
  </button>
+ {logoutError && <p role="alert" className="mt-2 px-4 text-sm text-white">{logoutError}</p>}
  </div>
  </aside>
 
